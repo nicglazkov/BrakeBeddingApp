@@ -13,11 +13,17 @@ on:
         type: boolean
         default: false
 
+# The job only reads the repo. App Store Connect access comes from the API key.
+permissions:
+  contents: read
+
 jobs:
   refresh:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install the API key
         env:
@@ -26,7 +32,8 @@ jobs:
         run: |
           mkdir -p ~/.appstoreconnect/private_keys
           echo "$ASC_P8_BASE64" | base64 -d > ~/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8
-          pip3 install --quiet --break-system-packages pyjwt cryptography
+          pip3 install --quiet --break-system-packages --require-hashes --only-binary :all: \
+            -r scripts/testflight-requirements.txt
 
       - name: Stop when the newest build is fresh
         if: ${{ !inputs.force }}
@@ -149,3 +156,12 @@ jobs:
           ASC_APP_ID: ${{ secrets.ASC_APP_ID }}
           ASC_GROUP_ID: ${{ secrets.ASC_GROUP_ID }}
         run: python3 scripts/testflight.py finish
+
+      # Hosted runners are thrown away after the job, but don't count on it:
+      # remove the API key, the signing key and the keychain either way.
+      - name: Remove keys
+        if: always()
+        run: |
+          rm -f ~/.appstoreconnect/private_keys/AuthKey_*.p8
+          rm -f "$RUNNER_TEMP/dist.key" "$RUNNER_TEMP/dist.cer"
+          security delete-keychain "$RUNNER_TEMP/build.keychain-db" 2>/dev/null || true
